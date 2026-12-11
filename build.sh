@@ -4097,7 +4097,7 @@ say "Theourgia: DRM/KMS scanout builtins (Stage 2, native VM)"
 # fails cleanly. Actual painting is verified manually from a VT (see
 # theourgia_drm.la). We only run this when a graphical session is active — i.e.
 # a compositor holds master, so the test cannot seize a bare VT's display.
-if [ -n "$WAYLAND_DISPLAY" ] || [ -n "$DISPLAY" ]; then
+if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; then
     if [ -e /dev/dri/card0 ]; then
         rm -f logos_secd logos_program.bin logos_source.la
         ./tiny_host secd.la >/dev/null 2>&1
