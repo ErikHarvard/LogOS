@@ -3350,10 +3350,16 @@ mk24() { printf 'glyph TRUE = la t. la f. t\nglyph FALSE = la t. la f. f\nglyph 
 gcpeak() { ncg3 || { echo X; return; }
           o=$(/usr/bin/time -f '%M' ./native_codegen3_out 2>.gcp); a=$?
           [ "$a" = 0 ] && [ "$o" = "$1" ] && tail -1 .gcp || echo X; }
+if [ ! -x /usr/bin/time ]; then
+    # Without GNU time gcpeak returns X for every run, which used to read as the
+    # GC failing. The bound is unmeasured, not violated: say which.
+    echo "FAIL  native_codegen3 Stage 3b (a'): /usr/bin/time (GNU time) is not installed, so peak RSS cannot be measured — the memory bound is UNCHECKED, not violated; install the 'time' package"; ok=0
+else
 mk24 16000000;  P16=$(gcpeak 16000000)
 mk24 256000000; P256=$(gcpeak 256000000)
-case "$P16$P256" in *X*) echo "FAIL  native_codegen3 Stage 3b (a'): a bounded-memory run did not complete"; ok=0;; 
+case "$P16$P256" in *X*) echo "FAIL  native_codegen3 Stage 3b (a'): a bounded-memory run did not complete"; ok=0;;
 esac
+fi
 if [ "$ok" -eq 1 ]; then
     GRW=$(( P256 * 100 / P16 ))
     [ "$GRW" -lt 150 ] || { echo "FAIL  native_codegen3 Stage 3b (a'): 16x the allocation grew peak RSS ${GRW}% (${P16}->${P256} KB) — GC is not bounding memory"; ok=0; }
