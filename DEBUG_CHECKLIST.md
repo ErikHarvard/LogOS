@@ -196,6 +196,41 @@ Coverage: where each file is tested today (`build.sh` mentions it, or which `gat
 - [ ] `topoderive.la` — build.sh
 - [ ] `trimono.la` — **no test anywhere**
 
+## Bare-metal kernel (`kernel/`, K1–K7, HAL, compositor)
+
+Run in QEMU by the `kernel/gate_*.sh` gates that `build.sh` calls. `[L]` = also needs real hardware.
+
+- [ ] `kernel/ata.la` — gate_hal3.sh, gate_hal3b.sh
+- [ ] `kernel/ata3b.la` — gate_hal3b.sh
+- [ ] `kernel/comp.la` — gate_hal4c.sh
+- [ ] `kernel/comp_session.la` — build_comp_session.sh
+- [ ] `kernel/comp_term.la` — build_comp_term.sh
+- [ ] `kernel/fb.la` — gate_hal4.sh
+- [ ] `kernel/fb4b.la` — gate_hal4b.sh
+- [ ] `kernel/ipc2.la` — gate_k6c3b.sh
+- [ ] `kernel/ipc_kernel.la` — gate_k6c3.sh
+- [ ] `kernel/ipc_proc.la` — build_hh2c.sh
+- [ ] `kernel/kbd.la` — gate_hal2.sh, gate_hal2b.sh
+- [ ] `kernel/kbd2.la` — gate_hal2b.sh
+- [ ] `kernel/kernel.la` — gate_comp_session.sh, gate_comp_term.sh, gate_hal1.sh, gate_hal2.sh, gate_hal2b.sh, gate_hal3.sh, gate_hal3b.sh, gate_hal4.sh, gate_hal4b.sh, gate_hal4c.sh, gate_hal5.sh, gate_hal5b.sh, gate_hh1.sh, gate_hh1b.sh, gate_hh2.sh, gate_hh2b.sh, gate_hh2c.sh, gate_k1.sh, gate_k2.sh, gate_k3a.sh, gate_k3b.sh, gate_k4a.sh, gate_k4b.sh, gate_k4b_cr3.sh, gate_k4c_heap.sh, gate_k4c_nx.sh, gate_k4c_wx.sh, gate_k5a.sh, gate_k5b1.sh, gate_k5b1b.sh, gate_k5b2.sh, gate_k6a.sh, gate_k6b.sh, gate_k6c.sh, gate_k6c2.sh, gate_k6c3.sh, gate_k6c3b.sh, gate_k7a.sh, gate_k7b.sh, gate_with_ok.sh
+- [ ] `kernel/nic.la` — gate_hal5.sh, gate_hal5b.sh
+- [ ] `kernel/nic5b.la` — gate_hal5b.sh
+- [ ] `kernel/paging.la` — gate_hal1.sh, gate_hh1.sh, gate_k4a.sh, gate_k4b.sh, gate_k4b_cr3.sh, gate_k4c_wx.sh
+- [ ] `kernel/paging_cr3.la` — build_k4b_cr3.sh
+- [ ] `kernel/paging_heap.la` — build_k4c_heap.sh
+- [ ] `kernel/paging_metal.la` — build_k4b.sh
+- [ ] `kernel/paging_nx_live.la` — build_k4c_nx.sh
+- [x] `kernel/paging_poke_smoke.la` — **no test anywhere**; run by hand 2026-12-11 via native_codegen3: prints 173 then 0 as specified (needs F1 overcommit)
+- [ ] `kernel/paging_wx_live.la` — build_k4c_wx.sh
+- [ ] `kernel/paging_wxfail.la` — gate_k4a.sh
+- [ ] `kernel/pci.la` — gate_hal1.sh
+- [ ] `kernel/pmm.la` — gate_hal1.sh, gate_k3a.sh
+- [ ] `kernel/pmm_metal.la` — build_k3b.sh
+- [ ] `kernel/task_gc.la` — gate_k5b1b.sh
+- [ ] `kernel/task_pingpong.la` — gate_k5b1.sh
+- [ ] `kernel/task_preempt.la` — build_k5b2.sh
+- [ ] `kernel/timer_probe.la` — build_k5a.sh
+
 ## Findings
 
 - **F1 — native backend binaries need a 16.3 GiB virtual mapping.** `native_codegen3*.la` emit an ELF whose `p_memsz` is 0x414003110. On a machine with 16 GB RAM and the default heuristic overcommit (`vm.overcommit_memory=0`) the kernel refuses it: `execve` returns ENOMEM and the shell reports a segfault. Works with `vm.overcommit_memory=1` or more RAM. Not changed: the heap size is a design choice. **Design question for you:** shrink the reserved heap, or document the overcommit requirement?
