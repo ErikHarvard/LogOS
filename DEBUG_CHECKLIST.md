@@ -34,30 +34,30 @@ Coverage: where each file is tested today (`build.sh` mentions it, or which `gat
 - [ ] `native_codegen.la` — build.sh
 - [ ] `native_codegen2.la` — build.sh
 - [ ] `native_codegen3.la` — build.sh, gate_rss.sh
-- [ ] `native_codegen3_letrec.la` — **no test anywhere**
-- [ ] `native_codegen3_share.la` — **no test anywhere**
+- [x] `native_codegen3_letrec.la` — **no test anywhere** · 7 programs native == host incl. mutual recursion (EVEN/ODD) and a 200k tail loop; needs vm.overcommit_memory=1 on a 16 GB machine (finding F1)
+- [x] `native_codegen3_share.la` — **no test anywhere** · same 7 programs native == host; F1 applies
 - [ ] `nativert.la` — build.sh
 
 ## Crypto
 
-- [ ] `aead.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh
-- [ ] `chacha20.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh
-- [ ] `crypt_ref.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logospkg.sh, gate_logossec.sh, gate_logosservices.sh
+- [x] `aead.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh · gate_crypto.sh passed
+- [x] `chacha20.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh · gate_crypto.sh passed
+- [x] `crypt_ref.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logospkg.sh, gate_logossec.sh, gate_logosservices.sh · gate_crypt_ref.sh passed
 - [ ] `entropy.la` — build.sh
-- [ ] `hkdf.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh
-- [ ] `hmac.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh
-- [ ] `hmacdrbg.la` — **no test anywhere**
+- [x] `hkdf.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh · gate_crypto.sh passed
+- [x] `hmac.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh · gate_crypto.sh passed
+- [x] `hmacdrbg.la` — **no test anywhere** · NIST SP 800-90A vector OK on the C host (2026-12-11, 20 min); oracle agrees; no automated gate yet
 - [ ] `logoscrypt.la` — gate_aletheiafs.sh, gate_logoscrypt.sh, gate_logosnet.sh, gate_logospkg.sh, gate_logossession.sh, gate_logossign.sh, gate_logostorrent.sh, gate_wm_live.sh, gate_wm_livestart.sh, gate_wm_simsess.sh
 - [ ] `logossha3.la` — gate_sha3.sh
 - [ ] `logossign.la` — gate_logoscrypt.sh, gate_logossign.sh
-- [ ] `poly1305.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh
-- [ ] `sha256.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh, gate_sha256.sh, gate_sha256_padding.sh
+- [x] `poly1305.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh · gate_crypto.sh passed
+- [x] `sha256.la` — gate_aletheiafs.sh, gate_crypt_ref.sh, gate_logoscrypt.sh, gate_logossec.sh, gate_logosservices.sh, gate_sha256.sh, gate_sha256_padding.sh · gate_crypto.sh passed
 - [ ] `x25519.la` — gate_logosnet.sh, gate_logostorrent.sh, gate_x25519.sh
 - [ ] `x25519_gen.la` — gate_x25519.sh
 
 ## OS layers
 
-- [ ] `aletheiafs.la` — gate_aletheiafs.sh, gate_logossession.sh, gate_wm_live.sh, gate_wm_livestart.sh, gate_wm_simsess.sh
+- [x] `aletheiafs.la` — gate_aletheiafs.sh, gate_logossession.sh, gate_wm_live.sh, gate_wm_livestart.sh, gate_wm_simsess.sh · gate_aletheiafs.sh passed (482 s)
 - [ ] `evdev.la` — build.sh
 - [ ] `evdev_spec.la` — build.sh
 - [ ] `ipc_demo.la` — build.sh
@@ -195,3 +195,9 @@ Coverage: where each file is tested today (`build.sh` mentions it, or which `gat
 - [ ] `tactile.la` — build.sh
 - [ ] `topoderive.la` — build.sh
 - [ ] `trimono.la` — **no test anywhere**
+
+## Findings
+
+- **F1 — native backend binaries need a 16.3 GiB virtual mapping.** `native_codegen3*.la` emit an ELF whose `p_memsz` is 0x414003110. On a machine with 16 GB RAM and the default heuristic overcommit (`vm.overcommit_memory=0`) the kernel refuses it: `execve` returns ENOMEM and the shell reports a segfault. Works with `vm.overcommit_memory=1` or more RAM. Not changed: the heap size is a design choice. **Design question for you:** shrink the reserved heap, or document the overcommit requirement?
+- **F2 — `gate_claimindex.sh` fails:** 28 unbuilt items in `LA_COMPLETION.md` have no row in `LA_CLAIM_INDEX.md`. `build.sh` does not run this gate. Filling the rows means mapping each item to its white-paper counterpart, which needs the codex. Tagged `[L]` for a session with the codices at hand.
+- **Gate runner note:** `gate_asmelf.sh` and `gate_asmelf_extern.sh` expect `./tiny_host` already built (`build.sh` builds it first), and `gate_bootelf.sh` takes arguments, so these three are only meaningful when called from `build.sh`. Rerun after building.
