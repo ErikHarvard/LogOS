@@ -117,7 +117,14 @@ Expressions:
 - `chr(n)` — decimal-*string* `n` (0..255) → a one-byte string; how a program
   spells an arbitrary byte (including NUL) to assemble binary. The argument must
   be a string: an int literal (e.g. `chr(65)`) desugars to an `INT` value and is
-  rejected loudly on every engine — wrap it as `chr(int_to_str(n))`.
+  rejected loudly on every engine — wrap it as `chr(int_to_str(n))`. The string
+  is parsed **strictly**, by the same rule as `str_to_int` (an optional `-` then
+  one or more digits): anything else, including `""`, halts with `<engine>: chr:
+  not a decimal integer`, and a value outside 0..255 (overflow included) halts
+  with the range message. Before this, host's `strtol` read a prefix (`"7x"` → 7,
+  `"x"` → 0) while the VM and native read every byte as `c-'0'` (`"x"` → `H`), so a
+  malformed argument silently gave a different byte per engine
+  (`gate_decimal_strict.sh`).
 - `ord(s)` — first byte of `s` → its decimal string (inverse of `chr`).
 - `str_len(s)` — byte length of `s` as a decimal string. O(1) (strings carry
   their length), so it is cheap on multi-MiB binaries where an LA `str_tail`
@@ -489,7 +496,7 @@ runnable and checked by `build.sh`.
 
   **Stage 2 is a working native compiler**, not a baked blob:
 
-  - The VM (`secd.asm`, 13775 bytes) is a fixed binary. At startup it reads a
+  - The VM (`secd.asm`, 15826 bytes) is a fixed binary. At startup it reads a
     compiled instruction stream from `logos_program.bin` and executes it, so
     arbitrary programs run on it natively (threaded SECD). It carries a **glyph
     table** (`PUSHV` resolves a name in `E`, then the glyph table — entering the
@@ -600,12 +607,19 @@ runnable and checked by `build.sh`.
     silent `b_τ ≡ f_τ` divergence: the C host's `strtol` parsed a lenient prefix
     (`str_to_int("12x")` → `12`, `"abc"` → `0`) while the VM's `desc_atoi` ran
     *every* byte through `(c-'0')` and produced a different wrong number
-    (`"12x"` → `1923`). Now the host halts with `str_to_int: not a decimal
-    integer` and the VM with `secd: not a decimal integer`; `build.sh` checks both
+    (`"12x"` → `1923`). Now the host halts with `host: str_to_int: not a decimal
+    integer` and the VM with `secd: str_to_int: not a decimal integer`; `build.sh` checks both
     engines reject the same malformed inputs and accept `42`/`-5`/`0`. (Integer
     literals always desugar to clean digit strings, so this only ever fires on an
     explicit malformed `str_to_int` call. `desc_atoi` itself stays lenient — it
     also parses syscall-arg decimals the VM formats itself, always well-formed.)
+    The value must also **fit a signed 64-bit integer**: out of range halts with
+    `<engine>: str_to_int: integer out of range` on every engine. Before, host's
+    `strtol` saturated (`"9223372036854775808"` → `9223372036854775807`) while the VM
+    and native wrapped (→ `-9223372036854775808`, and a 20-digit string could wrap
+    to a plausible small number). The VM and native now accumulate negatively with
+    an overflow check, so both boundaries, `9223372036854775807` and
+    `-9223372036854775808`, still parse exactly (`gate_decimal_strict.sh`).
   - **`codegen.la` `PARSE_PROGRAM` now halts on malformed input** (fixed). It
     used to treat a `NONE` from `PARSE_GLYPH` as end-of-program — silently
     truncating the source and emitting a corrupt stream. It now ends cleanly
@@ -645,14 +659,14 @@ the substrate primitive an **unforgeable capability nonce** needs: `logoscap.la`
 "no randomness source yet" gap). Integers cross
 the LA boundary as decimal strings. Each path/fstype argument is copied into a fixed 4 KiB
 buffer (`pathbuf`/`fsbuf`); the copy is **bounds-checked** — a path ≥ 4096 bytes
-halts loudly with `secd: path too long` rather than overrunning the buffer into
+halts loudly with `secd: <builtin>: path too long` rather than overrunning the buffer into
 `fsbuf` and the GC worklist.
 
 It lowers a **Tier-0 filesystem layer** (VM-only) over the same conventions —
 paths as binary-safe strings (copied into `pathbuf`/`fsbuf`, bounds-checked like
 the rest), integer args as decimal strings, every call returning `0`/the result
 value or `-errno` as a decimal string, and a non-string argument halting loudly
-with `secd: argument is not a string`: `mkdir(path)(mode)` (syscall 83),
+with `secd: <builtin>: argument is not a string`: `mkdir(path)(mode)` (syscall 83),
 `rmdir(path)` (84), `rename(old)(new)` (82, old in `pathbuf`, new in `fsbuf` like
 `mount`'s two paths), `chmod(path)(mode)` (90), `lseek(fd)(offset)` (8, whence
 fixed to `SEEK_SET` — the common case; returns the new offset), and
@@ -687,17 +701,21 @@ transport the LogosIPC bus can route over instead of a single `pipe`:
 `pathbuf`, `sun_path` bounds-checked ≤ 107 bytes), `listen(fd)` (backlog 16),
 `accept(fd)` (→ a fresh per-connection fd), `send(fd)(data)` (`sendto`, → bytes
 sent) and `recv(fd)(maxbytes)` (`recvfrom`, → the bytes as a binary-safe string,
-clamped to 64 MiB like `read`). fds cross as decimal strings; every call returns
-`-errno` as a decimal string on failure (e.g. `connect` to a dead path → `-2`)
-rather than halting, so a program can **recognise** a dead peer — but a
-non-string fd/path/data argument halts loudly with `secd: argument is not a
-string`, like the other guarded builtins. A minimal server binds + listens
+clamped to 64 MiB like `read`). fds cross as decimal strings; every call except
+`recv` returns `-errno` as a decimal string on failure (e.g. `connect` to a dead
+path → `-2`) rather than halting, so a program can **recognise** a dead peer;
+`recv` returns `""` on error or end of stream — but a non-string fd/path/data
+argument halts loudly with `secd: <builtin>: argument is not a string`, like
+the other guarded builtins. A minimal server binds + listens
 **before** `fork`ing so the child's `connect` can't race ahead of `accept`;
 `build.sh` runs exactly that client→server message pass on the native VM,
 plus the two failure paths. *Honest limits:* AF_UNIX only (no IP/TCP yet),
 pathname sockets only (no abstract namespace, so a stale socket file must be
-unlinked before re-`bind` — the VM has no `unlink` builtin yet), and no
-partial-send/EINTR retry loop.
+unlinked before re-`bind`, which `logosipc.la`'s `CHANNEL` does with the
+`unlink` builtin), and no partial-send/EINTR retry loop. `send`/`recv` mean
+these sockets only: on native they are another engine's builtins (reaching one
+halts `native: send: not supported on this engine`), and native's bare-metal
+kernel channel is a different pair, `chan_send(chan)(msg)` / `chan_recv(chan)`.
 
 It also lowers **`poll(fds)(timeout)`** (poll, 7) — the **fd-multiplexing**
 primitive that ties the signal, socket, and input layers into ONE event loop. A
@@ -714,7 +732,7 @@ also surfaces — the loop reads it and sees EOF), the **empty string** on a
 timeout with none ready, or `-errno` on error. The pollfd array is built in
 `pathbuf` (8 bytes each), **capped at 512 fds** — more halts loudly with `secd:
 too many poll fds` rather than overrunning the buffer; a non-string `fds`/`timeout`
-argument halts loudly with `secd: argument is not a string`, like the other
+argument halts loudly with `secd: <builtin>: argument is not a string`, like the other
 guarded builtins. `build.sh` exercises it on the native VM with two signalfds:
 an idle poll times out to `""`, then after raising SIGUSR1, polling BOTH fds
 returns *only* the ready one (multiplex + selectivity), plus the non-string
@@ -1661,6 +1679,24 @@ an inner binder, that binder is alpha-renamed to a fresh `_gN` name first.
 Glyph names resolve against the global table; `print`/`copy_self` resolve as
 built-ins if not shadowed by a glyph.
 
+**Unbound names are rejected at load time, before `MAIN` runs** — the same rule
+on every engine, so all three accept and reject the same programs (native
+`native_codegen3` rejects at compile time; the host checks after parsing; the VM
+checks when it loads the stream). Every glyph reachable from `MAIN` is checked
+(an unused glyph is not), and a name is bound if it is a lambda parameter in
+scope, a glyph, or a builtin of **any** engine (84 names), so a program that
+mentions a VM-only builtin on a path it does not take still loads on the host.
+Otherwise `host: unbound variable '<name>'`, rc 1, and nothing the program would
+print is printed (`gate_unbound_load.sh`). A builtin of another engine that is
+actually *reached* halts there at run time, as before; on native that is
+`native: <name>: not supported on this engine`, rc 1.
+
+**A builtin is a first-class value on every engine.** Passed, stored, or
+partially applied (`FOLDR(concat)("")`, `TIMES(str_head)(3)`, `concat("-")` as an
+argument), it means the same thing on host, the VM and native; native compiles
+such a use as the builtin's eta-expansion, so a program that only calls builtins
+directly compiles to the same bytes as before (`gate_builtin_value.sh`).
+
 Sequencing of effects uses `SEQ = la a. la b. b`: naming `a` forces its
 effects before `b` is produced, so `SEQ(print(WORD))(copy_self(SELF))` speaks
 the Word and *then* replicates.
@@ -1758,7 +1794,17 @@ These apply to every item of that roadmap and to every fix in this tree:
   (the pre-GC bump heap exhausts on the same program). Each semispace is sized
   at 768 MiB (1.5 GiB total, lazily mapped) — equal to the old single bump
   heap — so any workload that fit before the GC still fits in one half even with
-  zero reclamation (compiling `secd.la` peaks at ~320 MiB genuinely-live data,
+  zero reclamation. **The heap is reserved at startup, not in the ELF header:**
+  `_start` maps both semispaces with one `mmap(MAP_NORESERVE)` sized by the
+  `LOGOS_HEAP_MB` environment variable (MiB per semispace, default 768, floor
+  128; a malformed or too-small value halts with `secd: LOGOS_HEAP_MB: not a
+  valid size`, a failed map with `secd: heap: mmap failed`), so `p_memsz` covers
+  only the static stacks/buffers/program region (~53 MiB) and the VM runs under
+  valgrind and a `ulimit -v`. The native backend (`native_codegen3.la`) does the
+  same: `rt_heapmap` maps worklist | heap | 64 MiB task-stack band | bitmap,
+  `LOGOS_HEAP_MB` = the heap in MiB (default 16384 = `HEAP_SIZE`, floor 64), and
+  an emitted binary's `p_memsz` is just its file size. (Children started by the
+  VM's `execve`/`execv` get an empty environment, hence the default size) (compiling `secd.la` peaks at ~320 MiB genuinely-live data,
   retained by the VM's non-tail recursion). If the live set itself still doesn't
   fit after a collection, or the worklist overflows, the dispatch loop halts
   loudly with `secd: heap exhausted` rather than corrupting the program stream.
@@ -1779,15 +1825,29 @@ These apply to every item of that roadmap and to every fix in this tree:
   live, so the GC cannot shrink it) — it now halts cleanly at the guard instead
   of corrupting.
 
+**One diagnostic format on every engine.** Every builtin-attributable error
+is `<engine>: <builtin>: <message>` with exit 1, where `<engine>` is `host`
+(`tiny_host.c`), `secd` (the VM) or `native` (`native_codegen3`); engine-level
+errors (heap exhausted, stack overflow, unbound variable, malformed program,
+lex/parse errors, out of memory) are `<engine>: <message>`. The VM names the
+builtin from `bi_cur` (set at `.apply_bi`/`.apply_pa`) through one shared tail
+`.bidie`; the native runtime records it in `CUR_BI` from per-builtin entry stubs
+and prints through `rt_bidie`. The text of an `error(msg)` call stays the
+program's own. `gate_error_format.sh` checks the same three faults on all three
+engines for an exact match.
+
 **Loud failure on bad input (June 2026 audit).** Beyond the GC / stack / path
 guards above, the native VM and the C host were driven to halt *loudly* — a
 diagnostic on stderr and a nonzero exit — on every malformed-input path, rather
 than silently corrupting state or exiting `0` with a wrong result. The VM now
 emits:
 
-- `secd: unbound variable` — a name resolving to neither an environment entry, a
-  glyph, nor a builtin (it used to fall through to the normal `exit(0)`, so a
-  typo'd name *silently succeeded* with empty output);
+- `secd: unbound variable '<name>'` — at **load time**, before anything runs: a
+  name, in a glyph reachable from `MAIN`, that is neither a `CLOSE` parameter in
+  scope, a glyph, nor a builtin of any engine (`checkunbound`, the same rule as
+  the host and native). A builtin of another engine that is *reached* still
+  halts at run time with `secd: unbound variable` (it used to fall through to
+  the normal `exit(0)`, so a typo'd name *silently succeeded* with empty output);
 - `secd: program too large` / `secd: read error` — the loader drains the whole
   instruction stream into the 5 MiB mapped region (`progcap`, tied to the phdr
   `p_memsz`) and bounds-checks it, instead of the old single 1 MiB `read` whose
@@ -1795,9 +1855,9 @@ emits:
 - `secd: malformed program` — the control pointer `rbx`, or a `skipbody` scan,
   ran past the mapped program (a truncated or unbalanced body); it used to walk
   the zero-fill tail into unmapped memory and SIGSEGV;
-- `secd: chr out of range` — a `chr` argument outside `0..255`, matching the C
+- `secd: chr: value out of byte range 0..255` — a `chr` argument outside `0..255`, matching the C
   host's loud reject instead of silently truncating mod 256.
-- `secd: argument is not a string` — a string builtin given a non-string
+- `secd: <builtin>: argument is not a string` — a string builtin given a non-string
   argument. Every string builtin reads its argument as a descriptor `[len][ptr]`;
   since native integers, an int literal `n` desugars to `str_to_int("n")`, so e.g.
   `str_len(5)` would pass an `INT` value whose payload is the integer itself, not
@@ -1805,7 +1865,7 @@ emits:
   the value tag (`STR` = 0) at the top of every string builtin —
   `chr`/`ord`/`str_head`/`str_tail`/`str_len`/`str_to_int`/`read_file` and both
   positions of the curried `concat`/`str_eq`/`write_file`/`write_exec` — and halts
-  loudly, matching the C host's `<builtin>: argument is not a string`. The one
+  loudly, matching the C host's `host: <builtin>: argument is not a string`. The one
   exception is `print`, which **coerces** an `INT` to its decimal and prints it
   (so `print(5)` → `5`), exactly as the C host's `print` does — preserving
   `b_τ ≡ f_τ` rather than rejecting. (Correct use of the rest still wraps an int
@@ -1817,17 +1877,17 @@ emits:
   derefed its payload (the integer itself) as a `[len][ptr]` descriptor and
   SIGSEGV'd. Each now checks the value tag at entry (`r8` for the last arg, the
   PA record's `[r11+8]` for the first arg of a curried builtin) and halts loudly
-  with `secd: argument is not a string`, closing the last unguarded
+  with `secd: <builtin>: argument is not a string`, closing the last unguarded
   non-string-deref path. (`fork`/`reap`/`pipe` take an ignored `"!"` and never
   deref it; `present`/the string builtins were already guarded.)
 
 The C host gained the matching guard for its own recursion: deeply-nested input
-halts with `error: expression nesting too deep (C stack guard)`, armed 512 KB
+halts with `host: expression nesting too deep (C stack guard)`, armed 512 KB
 below `RLIMIT_STACK` so it fires only where the C stack (parser / `eval` /
 `subst` / `occurs_free` / `copy_node`) would otherwise overflow — every
 legitimate program, including the deep self-hosting recursion, is untouched.
 These join the pre-existing `secd: heap exhausted` / `secd: stack overflow` /
-`secd: path too long` guards, so no engine now fails silently on bad input.
+`secd: <builtin>: path too long` guards, so no engine now fails silently on bad input.
 `build.sh` **regression-tests the VM guard set directly** (each feeds a broken
 program and asserts non-zero exit + the specific `secd:` diagnostic): `unbound
 variable`, `attempt to apply a non-function`, `chr out of range`, `too many poll
